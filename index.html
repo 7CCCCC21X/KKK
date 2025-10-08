@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>PNL 排行批量解析（名次/最低买入价/最高卖出价/交易量/钱包地址）</title>
+  <style>
+    :root { --radius: 10px; --border:#e5e7eb; --muted:#6b7280; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", Arial, sans-serif; color: #111827; background: #f8fafc; }
+    .container { max-width: 1100px; margin: 0 auto; background:#fff; border:1px solid var(--border); border-radius: var(--radius); padding: 20px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
+    h1 { margin: 0 0 10px; font-size: 20px; }
+    .desc { color:#374151; font-size: 14px; margin-bottom: 10px; }
+    textarea { width: 100%; min-height: 200px; resize: vertical; padding: 12px 14px; border:1px solid var(--border); border-radius: var(--radius); font-size: 13px; line-height: 1.5; }
+    .controls { display:flex; gap:10px; align-items:center; margin: 10px 0 6px; flex-wrap: wrap; }
+    .btn { border:1px solid #d1d5db; background:#111827; color:#fff; border-radius:8px; padding:9px 14px; cursor:pointer; font-size:14px; }
+    .btn.secondary { background:#fff; color:#111827; }
+    .file-input { display:none; }
+    .stats { margin: 6px 0 12px; font-size:13px; color:#374151; }
+    .muted { color: var(--muted); }
+    .table-wrap { border:1px solid var(--border); border-radius: var(--radius); overflow:auto; background:#fff; }
+    table { width:100%; border-collapse: collapse; min-width: 820px; }
+    thead th { position: sticky; top:0; background:#f3f4f6; font-weight:600; text-align:left; font-size:13px; color:#374151; border-bottom:1px solid var(--border); padding:10px; cursor:pointer; user-select:none; }
+    thead th .arrow { margin-left:6px; font-size:11px; color:var(--muted); }
+    tbody td { border-bottom:1px solid #f3f4f6; padding:10px; font-size:13px; vertical-align: top; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    .addr { white-space: nowrap; }
+    .footer { color: var(--muted); font-size: 12px; text-align: right; margin-top: 8px; }
+    label.checkbox { display:inline-flex; align-items:center; gap:6px; font-size: 13px; color:#374151; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>PNL 排行批量解析</h1>
+    <div class="desc">
+      将包含 <span class="mono">"pnlRankInfos": [ ... ]</span> 的 JSON 粘贴到下方（支持嵌套在 <span class="mono">data</span> 里、支持多段文本 / NDJSON），点击“解析”。
+    </div>
+
+    <textarea id="rawInput" placeholder='示例（可直接替换）： 
+{
+  "code": 0,
+  "data": {
+    "myPnlRankInfo": {
+      "currentRank": 0,
+      "expectedRewards": "0",
+      "format": 2,
+      "highestSell": "0.000000000000000000",
+      "key": "pnl",
+      "lowestBuy": "0.000000000000000000",
+      "pnl": "0",
+      "rewardUnit": "AVNT",
+      "userId": 2671367,
+      "volume": "",
+      "walletAddress": "0xe48f5ae581b44468d9d891f2205818857fe399d5"
+    },
+    "pnlRankInfos": [
+      {
+        "currentRank": 1,
+        "expectedRewards": "400",
+        "format": 2,
+        "highestSell": "1.286921111982995880",
+        "key": "pnl",
+        "lowestBuy": "1.116186781884597843",
+        "pnl": "0.15296215012520206",
+        "rewardUnit": "AVNT",
+        "userId": 2653026,
+        "volume": "105.758232583400000000",
+        "walletAddress": "0xb74a04162b9584934d86ab16cd8a9bfe36786ffa"
+      },
+      {
+        "currentRank": 2,
+        "expectedRewards": "200",
+        "format": 2,
+        "highestSell": "1.288714289712592425",
+        "key": "pnl",
+        "lowestBuy": "1.117855618636361311",
+        "pnl": "0.15284502598345975",
+        "rewardUnit": "AVNT",
+        "userId": 2653362,
+        "volume": "102.958959218200000000",
+        "walletAddress": "0x4e084fba54dbe8ed59e6f11ba5e60ddeafcd5ac1"
+      }
+    ]
+  }
+}
+或只粘贴片段：
+"pnlRankInfos": [
+  { "currentRank":3,"lowestBuy":"1.1141","highestSell":"1.2836","volume":"108.24","walletAddress":"0xfd29..." }
+]'></textarea>
+
+    <div class="controls">
+      <button id="parseBtn" class="btn">解析</button>
+      <button id="clearBtn" class="btn secondary">清空</button>
+      <button id="exportBtn" class="btn secondary">导出 CSV</button>
+      <label for="fileInput" class="btn secondary" style="border:1px solid #d1d5db; cursor:pointer;">导入文件</label>
+      <input id="fileInput" class="file-input" type="file" accept=".json,.txt,.log" />
+      <label class="checkbox"><input type="checkbox" id="includeMine" /> 包含 rank ≤ 0 的记录</label>
+    </div>
+
+    <div id="stats" class="stats muted">尚未解析</div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-key="rank">名次 <span class="arrow"></span></th>
+            <th data-key="lowest">最低买入价 <span class="arrow"></span></th>
+            <th data-key="highest">最高卖出价 <span class="arrow"></span></th>
+            <th data-key="volume">交易量 <span class="arrow"></span></th>
+            <th data-key="address">钱包地址 <span class="arrow"></span></th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="footer">本页仅在本地浏览器解析文本，不会上传任何数据。</div>
+  </div>
+
+  <script>
+    // ===== DOM 引用 =====
+    const inputEl = document.getElementById('rawInput');
+    const parseBtn = document.getElementById('parseBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const exportBtn = document.getElementById('exportBtn');
+    const fileInput = document.getElementById('fileInput');
+    const includeMine = document.getElementById('includeMine');
+    const tbody = document.getElementById('tbody');
+    const statsEl = document.getElementById('stats');
+    const heads = Array.from(document.querySelectorAll('thead th[data-key]'));
+    const sortState = { key: 'rank', asc: true };
+
+    // ===== 工具函数 =====
+    function fmtDecStr(s, dp = 8) {
+      if (s == null) return '';
+      s = String(s).trim();
+      if (!s) return '';
+      if (!s.includes('.')) return s;
+      const [a, bRaw] = s.split('.');
+      const b = bRaw.replace(/[^0-9].*$/, ''); // 去掉尾随非数字
+      const cut = b.slice(0, dp);
+      const trimmed = cut.replace(/0+$/, '');   // 去掉小数末尾 0
+      return trimmed ? `${a}.${trimmed}` : a;
+    }
+    function numOrEmpty(x) { const n = Number(x); return Number.isFinite(n) ? String(n) : ''; }
+    function getNumFromDataset(tr, key) {
+      const s = tr.dataset[key];
+      return (s === '' || s == null) ? NaN : Number(s);
+    }
+    function pick(val, ...keys) {
+      for (const k of keys) {
+        if (val && Object.prototype.hasOwnProperty.call(val, k) && val[k] != null) return val[k];
+      }
+      return undefined;
+    }
+    function normalizeItem(it, i=0) {
+      const rank = pick(it, 'currentRank','rank','position','index');
+      const lowest = pick(it, 'lowestBuy','lowest','minBuy','min_price');
+      const highest = pick(it, 'highestSell','highest','maxSell','max_price');
+      const volume = pick(it, 'volume','vol','amount','qty');
+      const address = pick(it, 'walletAddress','address','account','user_address');
+      return {
+        rank: rank!=null ? Number(rank) : (i+1),
+        lowest: lowest!=null ? String(lowest) : '',
+        highest: highest!=null ? String(highest) : '',
+        volume: volume!=null ? String(volume) : '',
+        address: address!=null ? String(address) : ''
+      };
+    }
+
+    // 递归扫描任意层级的对象/数组，抓出所有 pnlRankInfos；也兼容单条对象（没有数组时）
+    function extractItemsFromObject(obj, out = []) {
+      if (!obj) return out;
+
+      if (Array.isArray(obj)) {
+        for (const it of obj) extractItemsFromObject(it, out);
+        return out;
+      }
+
+      if (typeof obj === 'object') {
+        // 标准命中：...pnlRankInfos: [ ... ]
+        if (Array.isArray(obj.pnlRankInfos)) {
+          out.push(...obj.pnlRankInfos);
+        }
+
+        // 可选：如果没有数组、但对象本身看起来就是一条记录，也收
+        const maybeItem = (obj.walletAddress || obj.currentRank != null);
+        if (maybeItem && !Array.isArray(obj.pnlRankInfos)) {
+          out.push(obj);
+        }
+
+        // 递归子字段
+        for (const k of Object.keys(obj)) {
+          const v = obj[k];
+          if (v && (typeof v === 'object')) extractItemsFromObject(v, out);
+        }
+      }
+      return out;
+    }
+
+    // 去重（以核心五字段拼接做 key）
+    function dedupeRawItems(items) {
+      const seen = new Set();
+      const res = [];
+      for (const it of items) {
+        const key = [
+          pick(it,'walletAddress','address','user_address') || '',
+          pick(it,'currentRank','rank','position','index') || '',
+          pick(it,'lowestBuy','lowest','minBuy','min_price') || '',
+          pick(it,'highestSell','highest','maxSell','max_price') || '',
+          pick(it,'volume','vol','amount','qty') || ''
+        ].join('|');
+        if (!seen.has(key)) { seen.add(key); res.push(it); }
+      }
+      return res;
+    }
+
+    // 解析原始文本（整体 JSON / 片段正则 / NDJSON 三步兜底）
+    function parseRaw(text) {
+      const items = [];
+      // A) 先尝试整体 JSON
+      try {
+        const obj = JSON.parse(text);
+        extractItemsFromObject(obj, items);
+      } catch (_) {}
+
+      // B) 如果没抓到，再用正则从任意位置提取 "pnlRankInfos": [ ... ]
+      if (!items.length) {
+        const re = /"pnlRankInfos"\s*:\s*(\[[\s\S]*?\])/g;
+        let m;
+        while ((m = re.exec(text)) !== null) {
+          try {
+            const arr = JSON.parse(m[1]);
+            if (Array.isArray(arr)) items.push(...arr);
+          } catch {}
+        }
+      }
+
+      // C) 仍没有：按行（NDJSON）尝试
+      if (!items.length) {
+        const lines = text.split(/\r?\n/);
+        for (const line of lines) {
+          const s = line.trim();
+          if (!s) continue;
+          try {
+            const obj = JSON.parse(s);
+            extractItemsFromObject(obj, items);
+          } catch {}
+        }
+      }
+      return dedupeRawItems(items);
+    }
+
+    function renderRows(rows) {
+      tbody.innerHTML = '';
+      rows.forEach((r) => {
+        const tr = document.createElement('tr');
+        tr.dataset.rank = numOrEmpty(r.rank);
+        tr.dataset.lowest = numOrEmpty(r.lowest);
+        tr.dataset.highest = numOrEmpty(r.highest);
+        tr.dataset.volume = numOrEmpty(r.volume);
+        tr.dataset.address = (r.address || '').toLowerCase();
+
+        tr.innerHTML = `
+          <td class="mono" title="${r.rank ?? ''}">${r.rank ?? ''}</td>
+          <td class="mono" title="${r.lowest}">${fmtDecStr(r.lowest, 8)}</td>
+          <td class="mono" title="${r.highest}">${fmtDecStr(r.highest, 8)}</td>
+          <td class="mono" title="${r.volume}">${fmtDecStr(r.volume, 8)}</td>
+          <td class="mono addr" title="${r.address || ''}">${r.address || ''}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+      statsEl.textContent = `已解析 ${rows.length} 条`;
+    }
+
+    function sortRows(key, asc) {
+      const rows = Array.from(tbody.querySelectorAll('tr'));
+      const dir = asc ? 1 : -1;
+      const get = (tr) => {
+        switch (key) {
+          case 'rank':   return getNumFromDataset(tr, 'rank');
+          case 'lowest': return getNumFromDataset(tr, 'lowest');
+          case 'highest':return getNumFromDataset(tr, 'highest');
+          case 'volume': return getNumFromDataset(tr, 'volume');
+          case 'address':return tr.dataset.address || '';
+        }
+      };
+      rows.sort((a,b) => {
+        const av = get(a), bv = get(b);
+        const aNum = typeof av === 'number' && !isNaN(av);
+        const bNum = typeof bv === 'number' && !isNaN(bv);
+        if (aNum && bNum) return (av - bv) * dir;
+        if (aNum && !bNum) return -1;
+        if (!aNum && bNum) return 1;
+        return String(av).localeCompare(String(bv)) * dir;
+      });
+      rows.forEach(tr => tbody.appendChild(tr));
+      heads.forEach(th => {
+        const arrow = th.querySelector('.arrow');
+        if (!arrow) return;
+        arrow.textContent = (th.dataset.key === key) ? (asc ? '↑' : '↓') : '';
+      });
+    }
+
+    function toCSV() {
+      const lines = [['rank','lowestBuy','highestSell','volume','walletAddress']];
+      Array.from(tbody.querySelectorAll('tr')).forEach(tr => {
+        const tds = tr.querySelectorAll('td');
+        lines.push([
+          tds[0].textContent.trim(),
+          tds[1].getAttribute('title') || tds[1].textContent.trim(),
+          tds[2].getAttribute('title') || tds[2].textContent.trim(),
+          tds[3].getAttribute('title') || tds[3].textContent.trim(),
+          tds[4].getAttribute('title') || tds[4].textContent.trim(),
+        ]);
+      });
+      const csv = lines.map(row =>
+        row.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')
+      ).join('\n');
+      const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'pnl_rank_export.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    // ===== 事件绑定 =====
+    parseBtn.addEventListener('click', () => {
+      const raw = inputEl.value.trim();
+      if (!raw) { alert('请先粘贴包含 "pnlRankInfos" 的 JSON 文本'); return; }
+      const rawItems = parseRaw(raw);
+      if (!rawItems.length) { alert('没有找到任何 pnlRankInfos 条目，请检查文本格式'); return; }
+      let rows = rawItems.map((it, i) => normalizeItem(it, i));
+      // 默认过滤掉 rank ≤ 0（如 myPnlRankInfo），勾选后包含
+      if (!includeMine.checked) rows = rows.filter(r => !(Number(r.rank) <= 0));
+      renderRows(rows);
+      sortState.key = 'rank'; sortState.asc = true;
+      sortRows(sortState.key, sortState.asc);
+    });
+
+    clearBtn.addEventListener('click', () => {
+      inputEl.value = '';
+      tbody.innerHTML = '';
+      statsEl.textContent = '已清空';
+      heads.forEach(th => { const a=th.querySelector('.arrow'); if (a) a.textContent=''; });
+    });
+
+    exportBtn.addEventListener('click', () => {
+      if (!tbody.querySelector('tr')) { alert('没有数据可导出'); return; }
+      toCSV();
+    });
+
+    heads.forEach(th => {
+      th.addEventListener('click', () => {
+        const key = th.dataset.key;
+        if (sortState.key === key) sortState.asc = !sortState.asc;
+        else { sortState.key = key; sortState.asc = (key === 'address'); }
+        sortRows(sortState.key, sortState.asc);
+      });
+    });
+
+    fileInput.addEventListener('change', async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      const text = await f.text();
+      inputEl.value = text;
+      statsEl.textContent = `已加载文件：${f.name}，${(f.size/1024).toFixed(1)} KB（点击“解析”查看表格）`;
+    });
+  </script>
+</body>
+</html>
